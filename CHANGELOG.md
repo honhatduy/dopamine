@@ -3,6 +3,24 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.13] - 2026-12-05
+
+### Added
+
+- Downloaded lyrics are now cached to disk to avoid downloading again
+
+### Changed
+
+- Massive indexing speed improvements
+- Improved downloading of album covers from Last.fm (Thank you @dbqp01)
+- Updated the Italian translation (Thank you @413Michele)
+- Updated the Simplified Chinese translation (Thank you @jeremyooh)
+- Updated the Vietnamese translation (Thank you @honhatduy)
+
+### Fixed
+
+- Multiple critical security vulnerabilities
+
 ## [3.0.12] - 2026-11-07
 
 ### Added
