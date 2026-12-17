@@ -15,6 +15,7 @@ export abstract class SettingsBase {
     public abstract followAlbumCoverColor: boolean;
     public abstract skipRemovedFilesDuringRefresh: boolean;
     public abstract downloadMissingAlbumCovers: boolean;
+    public abstract downloadArtistImages: boolean;
     public abstract showArtistImages: boolean;
     public abstract showArtistImagesAsBackground: boolean;
     public abstract showAllFoldersInCollection: boolean;
@@ -93,6 +94,7 @@ export abstract class SettingsBase {
     public abstract artistSplitSeparators: string;
     public abstract artistSplitExceptions: string;
     public abstract sortPrefixes: string;
+    public abstract pinnedArtists: string;
     public abstract playerType: string;
     public abstract fullPlayerPositionSizeMaximized: string;
     public abstract coverPlayerPosition: string;

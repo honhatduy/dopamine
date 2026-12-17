@@ -31,6 +31,7 @@ export class SettingsMock implements SettingsBase {
     public showWaveProgress: boolean = true;
     public useThickSliders: boolean = false;
     public downloadMissingAlbumCovers: boolean;
+    public downloadArtistImages: boolean;
     public showArtistImages: boolean;
     public showArtistImagesAsBackground: boolean;
     public enableDiscordRichPresence: boolean;
@@ -97,6 +98,7 @@ export class SettingsMock implements SettingsBase {
     public artistSplitSeparators: string;
     public artistSplitExceptions: string;
     public sortPrefixes: string = '';
+    public pinnedArtists: string = '[]';
     public playerType: string;
     public fullPlayerPositionSizeMaximized: string;
     public coverPlayerPosition: string;

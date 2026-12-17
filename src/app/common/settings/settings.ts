@@ -175,6 +175,15 @@ export class Settings implements SettingsBase {
         this.set('downloadMissingAlbumCovers', v);
     }
 
+    // downloadArtistImages
+    public get downloadArtistImages(): boolean {
+        return this.get<boolean>('downloadArtistImages');
+    }
+
+    public set downloadArtistImages(v: boolean) {
+        this.set('downloadArtistImages', v);
+    }
+
     // showArtistImages
     public get showArtistImages(): boolean {
         return this.get<boolean>('showArtistImages');
@@ -881,6 +890,15 @@ export class Settings implements SettingsBase {
 
     public set sortPrefixes(v: string) {
         this.set('sortPrefixes', v);
+    }
+
+    // pinnedArtists
+    public get pinnedArtists(): string {
+        return this.get<string>('pinnedArtists');
+    }
+
+    public set pinnedArtists(v: string) {
+        this.set('pinnedArtists', v);
     }
 
     // playerType
