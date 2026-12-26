@@ -33,6 +33,19 @@ describe('MediaSessionService', () => {
         });
     });
 
+    describe('keepAlive', () => {
+        it('should keep the media session alive', () => {
+            // Arrange
+            const service: MediaSessionService = createService();
+
+            // Act
+            service.keepAlive();
+
+            // Assert
+            mediaSessionProxyMock.verify((x) => x.keepAliveAsync(), Times.once());
+        });
+    });
+
     describe('initialize', () => {
         describe('settings.enableMultimediaKeys is true', () => {
             it('should set all multimedia keys handlers', () => {
@@ -110,6 +123,34 @@ describe('MediaSessionService', () => {
 
             // Assert
             mediaSessionProxyMock.verify((x) => x.setMetadata('title1', 'artist1', 'album1', 'image1'), Times.once());
+        });
+
+        it.each([
+            ['another track started', (service: MediaSessionService, track: TrackModel) => void service.setMetadataAsync(track), 1],
+            ['playback stopped', (service: MediaSessionService) => service.clearMetadata(), 0],
+        ])('should ignore a track if %s while its information was loading', async (_, act, expectedCount) => {
+            // Arrange
+            const service: MediaSessionService = createService();
+            const slowTrack = { path: 'slow' } as TrackModel;
+            const newTrack = { path: 'new' } as TrackModel;
+            let finishLoading: (x: PlaybackInformation) => void = () => {};
+            playbackInformationFactoryMock
+                .setup((x) => x.createAsync(slowTrack))
+                .returns(() => new Promise((resolve) => (finishLoading = resolve)));
+            playbackInformationFactoryMock
+                .setup((x) => x.createAsync(newTrack))
+                .returns(() => Promise.resolve(new PlaybackInformation(newTrack, 'new image')));
+
+            // Act
+            const slowRequest: Promise<void> = service.setMetadataAsync(slowTrack);
+            act(service, newTrack);
+            await Promise.resolve();
+            finishLoading(new PlaybackInformation(slowTrack, 'slow image'));
+            await slowRequest;
+
+            // Assert
+            mediaSessionProxyMock.verify((x) => x.setMetadata(It.isAny(), It.isAny(), It.isAny(), 'slow image'), Times.never());
+            mediaSessionProxyMock.verify((x) => x.setMetadata(It.isAny(), It.isAny(), It.isAny(), 'new image'), Times.exactly(expectedCount));
         });
     });
 });

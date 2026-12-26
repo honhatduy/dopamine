@@ -2,7 +2,7 @@
 const { loadEsm } = require('load-esm');
 exports.updateFile = async (path, patch, rating) => {
     const { MediaFile, updateFile } = await loadEsm('music-metadata');
-    const id3 = /\.(mp3|wav)$/i.test(path);
+    const id3 = /\.(mp3|wav|aac)$/i.test(path);
     const file = id3 ? await MediaFile.open(path) : undefined;
     const legacy = file?.metadata.format.tagTypes.some((type) => ['ID3v2.2', 'ID3v2.3'].includes(type));
     if (patch.picture) {
@@ -30,7 +30,7 @@ exports.updateFile = async (path, patch, rating) => {
                 ratings.push({ source: owner, rating: value });
             }
             patch = { ...patch, rating: ratings };
-        } else if (/\.(mp4|m4a)$/i.test(path)) {
+        } else if (/\.(mp4|m4a|m4r)$/i.test(path)) {
             patch = { ...patch, native: { ...patch.native, '----:com.apple.iTunes:DOPAMINE_RATING': String(rating) } };
         } else {
             patch = { ...patch, native: { ...patch.native, 'RATING:dopamine': String(rating / 10) } };
@@ -54,8 +54,57 @@ async function parse(path, options) {
     return parseFile(path, duration ? { ...other, duration: true, estimateCbrDuration: true } : { ...other, duration: false });
 }
 const number = (value) => (Number.isFinite(value) ? value : 0);
+
+const formatLrcTimestamp = (ms) => {
+    const totalMs = Math.round(Math.max(0, ms));
+    const minutes = Math.floor(totalMs / 60000);
+    const seconds = ((totalMs % 60000) / 1000).toFixed(3).padStart(6, '0');
+    return `[${String(minutes).padStart(2, '0')}:${seconds}]`;
+};
+const isTimedLyricsEntry = (value) =>
+    (value.timeStampFormat ?? 2) === 2 &&
+    Boolean(value.syncText?.length) &&
+    value.syncText.some((line) => typeof line.timestamp === 'number');
+const formatLyrics = (entries) => {
+    if (!entries?.length) {
+        return '';
+    }
+    const timedEntry = entries.find(isTimedLyricsEntry);
+    if (timedEntry) {
+        return timedEntry.syncText
+            .filter((line) => typeof line.timestamp === 'number')
+            .map((line) => `${formatLrcTimestamp(line.timestamp)}${(line.text ?? '').replace(/\r?\n/g, ' ')}`)
+            .join('\n');
+    }
+    for (const value of entries) {
+        const text = value.text || value.syncText?.map((line) => line.text ?? '').join('\n') || '';
+        if (text.length > 0) {
+            return text;
+        }
+    }
+    return '';
+}
+
+// Tags which are used in CAF files, but which music-metadata doesn't map because they aren't in Apple's specification
+const readExtraCafTags = (tags) => {
+    const get = (key) => tags.find((tag) => tag.id.toLowerCase() === key)?.value;
+    const [discNumber, discTotal] = (get('disc number') || '').split('/').map(Number);
+    const comment = get('comment');
+    const lyrics = get('lyrics');
+    return {
+        albumArtist: get('album artist'),
+        discNumber,
+        discTotal,
+        comments: comment ? [{ text: comment }] : undefined,
+        lyrics: lyrics ? [{ text: lyrics }] : undefined,
+    };
+};
+
+// music-metadata splits values at null characters for ID3 tags, but not for Vorbis comments (e.g. FLAC).
+const splitAtNull = (values) => values.flatMap((value) => value.split('\0')).filter((value) => value !== '');
 exports.readMetadata = async (path, options) => {
-    const { common: c, format: f, native } = await parse(path, options);
+    const { common, format: f, native } = await parse(path, options);
+    const c = native.CAF ? { ...readExtraCafTags(native.CAF), ...common } : common;
     const frames = Object.entries(native)
         .filter(([key]) => key.startsWith('ID3v2'))
         .flatMap(([, tags]) => tags.filter((tag) => tag.id === 'POPM').map((tag) => tag.value));
@@ -72,9 +121,9 @@ exports.readMetadata = async (path, options) => {
         path,
         title: c.title || '',
         album: c.album || '',
-        artists: c.artists?.length ? c.artists : c.artist ? [c.artist] : [],
-        albumArtists: c.albumArtists?.length ? c.albumArtists : c.albumArtist ? [c.albumArtist] : [],
-        genres: c.genres || [],
+        artists: splitAtNull(c.artists?.length ? c.artists : c.artist ? [c.artist] : []),
+        albumArtists: splitAtNull(c.albumArtists?.length ? c.albumArtists : c.albumArtist ? [c.albumArtist] : []),
+        genres: splitAtNull(c.genres || []),
         comment: c.comments?.map((value) => value.text).join('\n') || '',
         grouping: c.grouping || '',
         year: number(c.year),
@@ -82,7 +131,7 @@ exports.readMetadata = async (path, options) => {
         trackCount: number(c.trackTotal),
         discNumber: number(c.discNumber),
         discCount: number(c.discTotal),
-        lyrics: c.lyrics?.map((value) => value.text || value.syncText?.map((line) => line.text).join('\n') || '').join('\n') || '',
+        lyrics: formatLyrics(c.lyrics),
         picture: picture ? Buffer.from(picture.data) : undefined,
         composers: c.composers || [],
         conductor: c.conductors?.join('; ') || '',

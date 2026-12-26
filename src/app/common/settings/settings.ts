@@ -28,6 +28,11 @@ export class Settings implements SettingsBase {
         const all = await ipcRenderer.invoke('settings:getAll');
         Object.entries(all).forEach(([k, v]) => this.cache.set(k, v));
         this.ready = true;
+
+        // Older versions allowed both. Crossfade took precedence, so keep it.
+        if (this.useCrossfade && this.useGaplessPlayback) {
+            this.useGaplessPlayback = false;
+        }
     }
 
     // defaultLanguage
@@ -42,6 +47,38 @@ export class Settings implements SettingsBase {
 
     public set language(v: string) {
         this.set<string>('language', v);
+    }
+
+    public get searchShortcut(): string {
+        return this.get<string>('searchShortcut');
+    }
+
+    public set searchShortcut(v: string) {
+        this.set('searchShortcut', v);
+    }
+
+    public get refreshCollectionShortcut(): string {
+        return this.get<string>('refreshCollectionShortcut');
+    }
+
+    public set refreshCollectionShortcut(v: string) {
+        this.set('refreshCollectionShortcut', v);
+    }
+
+    public get skipBackwardShortcut(): string {
+        return this.get<string>('skipBackwardShortcut');
+    }
+
+    public set skipBackwardShortcut(v: string) {
+        this.set('skipBackwardShortcut', v);
+    }
+
+    public get skipForwardShortcut(): string {
+        return this.get<string>('skipForwardShortcut');
+    }
+
+    public set skipForwardShortcut(v: string) {
+        this.set('skipForwardShortcut', v);
     }
 
     // albumKeyIndex
@@ -515,6 +552,24 @@ export class Settings implements SettingsBase {
 
     public set enableLastFmScrobbling(v: boolean) {
         this.set('enableLastFmScrobbling', v);
+    }
+
+    // scrobbleShortTracksToLastFm
+    public get scrobbleShortTracksToLastFm(): boolean {
+        return this.get<boolean>('scrobbleShortTracksToLastFm');
+    }
+
+    public set scrobbleShortTracksToLastFm(v: boolean) {
+        this.set('scrobbleShortTracksToLastFm', v);
+    }
+
+    // scrobbleShortTracksToListenbrainz
+    public get scrobbleShortTracksToListenbrainz(): boolean {
+        return this.get<boolean>('scrobbleShortTracksToListenbrainz');
+    }
+
+    public set scrobbleShortTracksToListenbrainz(v: boolean) {
+        this.set('scrobbleShortTracksToListenbrainz', v);
     }
 
     // enableListenbrainzScrobbling
@@ -1151,13 +1206,13 @@ export class Settings implements SettingsBase {
         this.set('miniPlayerAlwaysShowSong', v);
     }
 
-    // showRichLyrics
-    public get showRichLyrics(): boolean {
-        return this.get<boolean>('showRichLyrics');
+    // showFullLyrics
+    public get showFullLyrics(): boolean {
+        return this.get<boolean>('showFullLyrics');
     }
 
-    public set showRichLyrics(v: boolean) {
-        this.set('showRichLyrics', v);
+    public set showFullLyrics(v: boolean) {
+        this.set('showFullLyrics', v);
     }
 
     // richLyricsLineCount
@@ -1194,5 +1249,62 @@ export class Settings implements SettingsBase {
 
     public set playOnSingleClick(v: boolean) {
         this.set('playOnSingleClick', v);
+    }
+
+    // albumBrowserViewType
+    public get albumBrowserViewType(): number {
+        return this.get<number>('albumBrowserViewType') ?? 2;
+    }
+
+    public set albumBrowserViewType(v: number) {
+        this.set('albumBrowserViewType', v);
+    }
+
+    // albumBrowserShowLyrics
+    public get albumBrowserShowLyrics(): boolean {
+        return this.get<boolean>('albumBrowserShowLyrics') ?? true;
+    }
+
+    public set albumBrowserShowLyrics(v: boolean) {
+        this.set('albumBrowserShowLyrics', v);
+    }
+
+    // miniPlayerShowLyrics
+    public get miniPlayerShowLyrics(): boolean {
+        return this.get<boolean>('miniPlayerShowLyrics') ?? false;
+    }
+
+    public set miniPlayerShowLyrics(v: boolean) {
+        this.set('miniPlayerShowLyrics', v);
+    }
+
+    // miniPlayerLyricsBackgroundType
+    public get miniPlayerLyricsBackgroundType(): string {
+        const val = this.get<string>('miniPlayerLyricsBackgroundType');
+        return val != undefined && val !== '' ? val : 'blurred';
+    }
+
+    public set miniPlayerLyricsBackgroundType(v: string) {
+        this.set('miniPlayerLyricsBackgroundType', v);
+    }
+
+    // miniPlayerLyricsBlurAmount
+    public get miniPlayerLyricsBlurAmount(): number {
+        const val = this.get<number>('miniPlayerLyricsBlurAmount');
+        return val !== undefined && val !== null ? val : 50;
+    }
+
+    public set miniPlayerLyricsBlurAmount(v: number) {
+        this.set('miniPlayerLyricsBlurAmount', v);
+    }
+
+    // miniPlayerLyricsAlignment
+    public get miniPlayerLyricsAlignment(): string {
+        const val = this.get<string>('miniPlayerLyricsAlignment');
+        return val != undefined && val !== '' ? val : 'center';
+    }
+
+    public set miniPlayerLyricsAlignment(v: string) {
+        this.set('miniPlayerLyricsAlignment', v);
     }
 }

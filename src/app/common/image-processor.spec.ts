@@ -3,7 +3,7 @@ import { Jimp } from 'jimp';
 import decode from '@jsquash/webp/decode.js';
 import { ImageProcessor } from './image-processor';
 import { FileAccessBase } from './io/file-access.base';
-import { Mock } from 'typemoq';
+import { It, Mock, Times } from 'typemoq';
 
 jest.mock('electron', () => ({ nativeImage: { createFromBuffer: jest.fn() } }));
 jest.mock('@jsquash/webp/decode.js', () => ({ __esModule: true, default: jest.fn(), init: jest.fn() }));
@@ -31,6 +31,25 @@ describe('ImageProcessor', () => {
         expect(image.bitmap.width).toEqual(1);
         expect(image.bitmap.height).toEqual(1);
         expect(decode).toHaveBeenCalledWith(new Uint8Array(webpBuffer).buffer);
+    });
+
+    it.each([
+        [8, 4, 2, 1],
+        [4, 8, 1, 2],
+        [8, 8, 2, 2],
+        [200, 1, 2, 1],
+    ])('should keep the proportions when resizing %ix%i artwork', async (width, height, expectedWidth, expectedHeight) => {
+        const pngBuffer = await new Jimp({ width, height, color: 0xffffffff }).getBuffer('image/png');
+        const image = await Jimp.read(await processor.toResizedJpegBufferAsync(pngBuffer, 2, 2, 80));
+
+        expect(image.bitmap.width).toEqual(expectedWidth);
+        expect(image.bitmap.height).toEqual(expectedHeight);
+
+        const resize = jest.fn().mockReturnValue({ toJPEG: () => pngBuffer });
+        (nativeImage.createFromBuffer as jest.Mock).mockReturnValue({ isEmpty: () => false, getSize: () => ({ width, height }), resize });
+        await processor.toResizedJpegBufferAsync(pngBuffer, 2, 2, 80);
+
+        expect(resize).toHaveBeenCalledWith({ width: expectedWidth, height: expectedHeight, quality: 'best' });
     });
 
     it('should convert WebP artwork to JPEG without resizing', async () => {
@@ -62,5 +81,16 @@ describe('ImageProcessor', () => {
 
     it('should reject artwork that cannot be decoded', async () => {
         await expect(processor.toJpegBufferAsync(Buffer.from('invalid artwork'), 80)).rejects.toThrow();
+    });
+
+    it('should write image buffers through FileAccess', async () => {
+        const fileAccess = Mock.ofType<FileAccessBase>();
+        const imageBuffer = Buffer.from('image');
+        fileAccess.setup((x) => x.writeBufferToFileAsync(It.isAny(), It.isAny())).returns(() => Promise.resolve());
+        const imageProcessor = new ImageProcessor(fileAccess.object);
+
+        await imageProcessor.convertImageBufferToFileAsync(imageBuffer, '/images/cover.jpg');
+
+        fileAccess.verify((x) => x.writeBufferToFileAsync('/images/cover.jpg', imageBuffer), Times.once());
     });
 });

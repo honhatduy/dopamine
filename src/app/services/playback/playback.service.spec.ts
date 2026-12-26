@@ -14,6 +14,7 @@ import { LoopMode } from './loop-mode';
 import { PlaybackStarted } from './playback-started';
 import { PlaybackService } from './playback.service';
 import { Queue } from './queue';
+import { Shuffler } from '../../common/shuffler';
 import { TrackServiceBase } from '../track/track.service.base';
 import { PlaylistServiceBase } from '../playlist/playlist.service.base';
 import { TranslatorServiceBase } from '../translator/translator.service.base';
@@ -23,12 +24,13 @@ import { ApplicationPaths } from '../../common/application/application-paths';
 import { TrackSorter } from '../../common/sorting/track-sorter';
 import { SettingsMock } from '../../testing/settings-mock';
 import { QueuePersister } from './queue-persister';
+import { QueueRestoreInfo } from './queue-restore-info';
 import { AudioPlayerFactory } from './audio-player/audio-player.factory';
 import { IAudioPlayer } from './audio-player/i-audio-player';
 import { MediaSessionService } from '../media-session/media-session.service';
 import { PlaybackProgress } from './playback-progress';
 import { DialogServiceBase } from '../dialog/dialog.service.base';
-import { FileAccessBase } from '../../common/io/file-access.base';
+import { AudioOutputDeviceService } from '../audio-output-device/audio-output-device.service';
 
 describe('PlaybackService', () => {
     let audioPlayerFactoryMock: IMock<AudioPlayerFactory>;
@@ -38,8 +40,8 @@ describe('PlaybackService', () => {
     let notificationServiceMock: IMock<NotificationServiceBase>;
     let dialogServiceMock: IMock<DialogServiceBase>;
     let mediaSessionServiceMock: IMock<MediaSessionService>;
+    let audioOutputDeviceServiceMock: IMock<AudioOutputDeviceService>;
     let queuePersisterMock: IMock<QueuePersister>;
-    let fileAccessMock: IMock<FileAccessBase>;
     let trackSorterMock: IMock<TrackSorter>;
     let loggerMock: IMock<Logger>;
     let queueMock: IMock<Queue>;
@@ -52,6 +54,7 @@ describe('PlaybackService', () => {
     let pauseEvent: Subject<void>;
     let previousTrackEvent: Subject<void>;
     let nextTrackEvent: Subject<void>;
+    let usedDeviceRemoved: Subject<void>;
     let subscription: Subscription;
     let dateTimeMock: IMock<DateTime>;
     let translatorServiceMock: IMock<TranslatorServiceBase>;
@@ -87,9 +90,9 @@ describe('PlaybackService', () => {
         notificationServiceMock = Mock.ofType<NotificationServiceBase>();
         dialogServiceMock = Mock.ofType<DialogServiceBase>();
         mediaSessionServiceMock = Mock.ofType<MediaSessionService>();
+        audioOutputDeviceServiceMock = Mock.ofType<AudioOutputDeviceService>();
         dateTimeMock = Mock.ofType<DateTime>();
         translatorServiceMock = Mock.ofType<TranslatorServiceBase>();
-        fileAccessMock = Mock.ofType<FileAccessBase>();
         queuePersisterMock = Mock.ofType<QueuePersister>();
         trackSorterMock = Mock.ofType<TrackSorter>();
         loggerMock = Mock.ofType<Logger>();
@@ -108,6 +111,7 @@ describe('PlaybackService', () => {
         pauseEvent = new Subject();
         previousTrackEvent = new Subject();
         nextTrackEvent = new Subject();
+        usedDeviceRemoved = new Subject();
 
         const playbackFinished$: Observable<void> = playbackFinished.asObservable();
         audioPlayerMock.setup((x) => x.playbackFinished$).returns(() => playbackFinished$);
@@ -125,6 +129,8 @@ describe('PlaybackService', () => {
         mediaSessionServiceMock.setup((x) => x.previousTrackEvent$).returns(() => previousTrackEvent$);
         const nextTrackEvent$: Observable<void> = nextTrackEvent.asObservable();
         mediaSessionServiceMock.setup((x) => x.nextTrackEvent$).returns(() => nextTrackEvent$);
+        const usedDeviceRemoved$: Observable<void> = usedDeviceRemoved.asObservable();
+        audioOutputDeviceServiceMock.setup((x) => x.usedDeviceRemoved$).returns(() => usedDeviceRemoved$);
 
         subscription = new Subscription();
 
@@ -194,8 +200,8 @@ describe('PlaybackService', () => {
             notificationServiceMock.object,
             dialogServiceMock.object,
             mediaSessionServiceMock.object,
+            audioOutputDeviceServiceMock.object,
             queuePersisterMock.object,
-            fileAccessMock.object,
             trackSorterMock.object,
             queueMock.object,
             mathExtensionsMock.object,
@@ -287,6 +293,59 @@ describe('PlaybackService', () => {
             await service.enqueueAndPlayTracksStartingFromGivenTrackAsync([trackModel2], trackModel2);
 
             mediaSessionServiceMock.verify((x) => x.updatePlaybackState(240, 0, 1, true), Times.exactly(2));
+        });
+    });
+
+    describe('preloading the next track', () => {
+        let nextTrack: TrackModel | undefined;
+        let service: PlaybackService;
+
+        beforeEach(async () => {
+            jest.useFakeTimers();
+            nextTrack = trackModel2;
+            queueMock.setup((x) => x.getFirstTrack()).returns(() => trackModel1);
+            queueMock.setup((x) => x.getNextTrack(It.isAny(), It.isAny())).returns(() => nextTrack);
+            service = createService();
+            await service.enqueueAndPlayTracksAsync([trackModel1]);
+            jest.advanceTimersByTime(2000);
+            audioPlayerMock.verify((x) => x.preloadNext(trackModel2), Times.once());
+        });
+
+        afterEach(() => {
+            jest.clearAllTimers();
+            jest.useRealTimers();
+        });
+
+        it.each([
+            ['toggling shuffle', (): void => service.toggleIsShuffled()],
+            ['forcing shuffle', (): void => service.forceShuffled()],
+            ['toggling loop mode', (): void => service.toggleLoopMode()],
+            ['reordering the queue', (): void => service.reorderQueue(1, 2)],
+            ['removing from the queue', (): void => service.removeFromQueue([trackModel2])],
+            ['adding to the queue', (): void => void service.addTracksToQueueAsync([trackModel3])],
+        ])('should preload another track when the next track changes by %s', (_, action) => {
+            nextTrack = trackModel3;
+            action();
+
+            audioPlayerMock.verify((x) => x.preloadNext(undefined), Times.once());
+            jest.advanceTimersByTime(200);
+            audioPlayerMock.verify((x) => x.preloadNext(trackModel3), Times.once());
+        });
+
+        it('should forget the preloaded track when there is no next track anymore', () => {
+            nextTrack = undefined;
+            service.reorderQueue(0, 1);
+            jest.advanceTimersByTime(2000);
+
+            audioPlayerMock.verify((x) => x.preloadNext(undefined), Times.once());
+            audioPlayerMock.verify((x) => x.preloadNext(It.isAny()), Times.exactly(2));
+        });
+
+        it('should keep the preloaded track when the next track stays the same', () => {
+            service.reorderQueue(2, 3);
+            jest.advanceTimersByTime(2000);
+
+            audioPlayerMock.verify((x) => x.preloadNext(It.isAny()), Times.once());
         });
     });
 
@@ -451,11 +510,14 @@ describe('PlaybackService', () => {
             audioPlayerMock.verify((x) => x.setPlaybackRate(0.5), Times.once());
         });
 
-        it('should stop playback on playback finished if a next track is not found', () => {
+        it('should stop playback on playback finished if a next track is not found', async () => {
             // Arrange
             const service: PlaybackService = createService();
 
+            queueMock.setup((x) => x.getFirstTrack()).returns(() => trackModel1);
             queueMock.setup((x) => x.getNextTrack(It.isAny(), false)).returns(() => undefined);
+            await service.enqueueAndPlayTracksAsync([trackModel1]);
+            audioPlayerMock.reset();
 
             // Act
             playbackFinished.next();
@@ -470,11 +532,13 @@ describe('PlaybackService', () => {
             expect(service.currentTrack).toBeUndefined();
         });
 
-        it('should raise an event that playback is stopped on playback finished if a next track is not found', () => {
+        it('should raise an event that playback is stopped on playback finished if a next track is not found', async () => {
             // Arrange
             const service: PlaybackService = createService();
 
+            queueMock.setup((x) => x.getFirstTrack()).returns(() => trackModel1);
             queueMock.setup((x) => x.getNextTrack(It.isAny(), false)).returns(() => undefined);
+            await service.enqueueAndPlayTracksAsync([trackModel1]);
             let playbackIsStopped: boolean = false;
 
             subscription.add(
@@ -631,6 +695,26 @@ describe('PlaybackService', () => {
 
             // Assert
             trackServiceMock.verify((x) => x.savePlayCountAndDateLastPlayed(trackModelMock.object), Times.once());
+        });
+
+        it('should not restart the queue when an empty track finishes again while it is being stopped', async () => {
+            // Arrange
+            const service: PlaybackService = createService();
+            trackModels = [trackModel1];
+            queueMock.setup((x) => x.getFirstTrack()).returns(() => trackModel1);
+            queueMock.setup((x) => x.getNextTrack(trackModel1, false)).returns(() => undefined);
+            queueMock.setup((x) => x.getNextTrack(undefined, false)).returns(() => trackModel1);
+            await service.enqueueAndPlayTracksAsync(trackModels);
+            audioPlayerMock.reset();
+
+            // Act
+            playbackFinished.next();
+            playbackFinished.next();
+
+            // Assert
+            audioPlayerMock.verify((x) => x.stop(), Times.once());
+            audioPlayerMock.verify((x) => x.playAsync(It.isAny()), Times.never());
+            expect(service.isPlaying).toBeFalsy();
         });
     });
 
@@ -1474,6 +1558,20 @@ describe('PlaybackService', () => {
 
             // Assert
             expect(receivedPlaybackSkipped).toBeTruthy();
+        });
+
+        it.each([
+            { position: 5, seconds: -10, target: 0 },
+            { position: 55, seconds: 10, target: 60 },
+        ])('seeks by seconds without moving outside the track', async ({ position, seconds, target }) => {
+            const service: PlaybackService = createService();
+            audioPlayerMock.setup((x) => x.progressSeconds).returns(() => position);
+            audioPlayerMock.setup((x) => x.totalSeconds).returns(() => 60);
+            audioPlayerMock.setup((x) => x.skipToSecondsAsync(target)).returns(async () => {});
+
+            await service.skipBySecondsAsync(seconds);
+
+            audioPlayerMock.verify((x) => x.skipToSecondsAsync(target), Times.once());
         });
     });
 
@@ -2657,6 +2755,7 @@ describe('PlaybackService', () => {
             await service.addTracksToQueueAsync([]);
 
             // Assert
+            mediaSessionServiceMock.verify((x) => x.keepAlive(), Times.never());
             queueMock.verify((x) => x.addTracks(It.isAny()), Times.never());
             notificationServiceMock.verify((x) => x.singleTrackAddedToPlaybackQueueAsync(), Times.never());
             notificationServiceMock.verify((x) => x.multipleTracksAddedToPlaybackQueueAsync(It.isAny()), Times.never());
@@ -2672,6 +2771,29 @@ describe('PlaybackService', () => {
             // Assert
             queueMock.verify((x) => x.addTracks([trackModel1]), Times.once());
             notificationServiceMock.verify((x) => x.singleTrackAddedToPlaybackQueueAsync(), Times.exactly(1));
+        });
+
+        it('should make sure that media keys work when tracks are added while nothing is playing', async () => {
+            // Arrange
+            const service: PlaybackService = createService();
+
+            // Act
+            await service.addTracksToQueueAsync([trackModel1]);
+
+            // Assert
+            mediaSessionServiceMock.verify((x) => x.keepAlive(), Times.once());
+        });
+
+        it('should not touch the media session when tracks are added while a track is playing', async () => {
+            // Arrange
+            const service: PlaybackService = createService();
+            await service.playQueuedTrackAsync(trackModel1);
+
+            // Act
+            await service.addTracksToQueueAsync([trackModel2]);
+
+            // Assert
+            mediaSessionServiceMock.verify((x) => x.keepAlive(), Times.never());
         });
 
         it('should save queue after debounce when tracks are added', async () => {
@@ -2825,6 +2947,147 @@ describe('PlaybackService', () => {
 
     describe('addPlaylistToQueueAsync', () => {
         test.todo('should write tests');
+    });
+
+    describe('playbackFailed', () => {
+        it('should stop playback and make sure that media keys work', async () => {
+            // Arrange
+            const service: PlaybackService = createService();
+            await service.playQueuedTrackAsync(trackModel1);
+
+            // Act
+            playbackFailed.next('Path 1');
+            await new Promise((resolve) => setTimeout(resolve));
+
+            // Assert
+            dialogServiceMock.verify((x) => x.cannotPlayAudioFileAsync(), Times.once());
+            expect(service.currentTrack).toBeUndefined();
+            mediaSessionServiceMock.verify((x) => x.keepAlive(), Times.once());
+        });
+
+        describe.each([
+            ['while starting', true],
+            ['after starting', false],
+        ])('when a track fails %s', (_, failsWhileStarting) => {
+            let playedPaths: string[];
+            let unplayablePaths: string[];
+            let service: PlaybackService;
+
+            const flushAsync = (): Promise<void> => jest.advanceTimersByTimeAsync(20);
+
+            beforeEach(() => {
+                jest.useFakeTimers();
+                playedPaths = [];
+                unplayablePaths = [];
+                const queue = new Queue(new Shuffler(), loggerMock.object);
+                queueMock = { object: queue } as IMock<Queue>;
+                audioPlayerMock
+                    .setup((x) => x.playAsync(It.isAny()))
+                    .returns(async (track: TrackModel) => {
+                        playedPaths.push(track.path);
+
+                        if (!unplayablePaths.includes(track.path)) {
+                            return;
+                        }
+
+                        if (failsWhileStarting) {
+                            await Promise.resolve();
+                            playbackFailed.next(track.path);
+                        } else {
+                            setTimeout(() => playbackFailed.next(track.path));
+                        }
+                    });
+                service = createService();
+            });
+
+            afterEach(() => {
+                jest.useRealTimers();
+            });
+
+            const expectPlayed = (paths: string[], currentPath: string | undefined, numberOfErrors: number): void => {
+                expect(playedPaths).toEqual(paths);
+                expect(service.currentTrack?.path).toEqual(currentPath);
+                dialogServiceMock.verify((x) => x.cannotPlayAudioFileAsync(), Times.exactly(numberOfErrors));
+            };
+
+            it('should skip it when the previous track has finished', async () => {
+                unplayablePaths = ['Path 2', 'Path 3'];
+                await service.enqueueAndPlayTracksAsync(trackModels);
+
+                playbackFinished.next();
+                await flushAsync();
+
+                expectPlayed(['Path 1', 'Path 2', 'Path 3', 'Path 4'], 'Path 4', 0);
+            });
+
+            it('should skip it in the same direction when playing the next or previous track', async () => {
+                unplayablePaths = ['Path 2'];
+                await service.enqueueAndPlayTracksAsync(trackModels);
+
+                await service.playNextAsync();
+                await flushAsync();
+                await service.playPreviousAsync();
+                await flushAsync();
+
+                expectPlayed(['Path 1', 'Path 2', 'Path 3', 'Path 2', 'Path 1'], 'Path 1', 0);
+            });
+
+            it('should skip it when it is the first track of an album', async () => {
+                unplayablePaths = ['Path 1'];
+
+                await service.enqueueAndPlayTracksAsync(trackModels);
+                await flushAsync();
+
+                expectPlayed(['Path 1', 'Path 2'], 'Path 2', 0);
+            });
+
+            it('should show an error when it was chosen by the user', async () => {
+                unplayablePaths = ['Path 2'];
+
+                await service.enqueueAndPlayTracksStartingFromGivenTrackAsync(trackModels, trackModel2);
+                await flushAsync();
+
+                expectPlayed(['Path 2'], undefined, 1);
+            });
+
+            it('should show an error when there is no next track', async () => {
+                unplayablePaths = ['Path 2'];
+                await service.enqueueAndPlayTracksAsync([trackModel1, trackModel2]);
+
+                playbackFinished.next();
+                await flushAsync();
+
+                expectPlayed(['Path 1', 'Path 2'], undefined, 1);
+            });
+
+            it('should try each track only once when looping and none can be played', async () => {
+                unplayablePaths = ['Path 1', 'Path 2', 'Path 3', 'Path 4'];
+                service.toggleLoopMode();
+
+                await service.enqueueAndPlayTracksAsync(trackModels);
+                await flushAsync();
+
+                expectPlayed(['Path 1', 'Path 2', 'Path 3', 'Path 4'], undefined, 1);
+            });
+        });
+    });
+
+    describe('RestoreQueueIfNeededAsync', () => {
+        it.each([
+            [1, () => [trackModel1]],
+            [0, () => []],
+        ])('should make sure that media keys work if tracks are restored (%s tracks)', async (count: number, getTracks: () => TrackModel[]) => {
+            // Arrange
+            settingsStub.rememberPlaybackStateAfterRestart = true;
+            queuePersisterMock.setup((x) => x.restore()).returns(() => new QueueRestoreInfo(getTracks(), [], undefined, 0));
+            const service: PlaybackService = createService();
+
+            // Act
+            await service.RestoreQueueIfNeededAsync();
+
+            // Assert
+            mediaSessionServiceMock.verify((x) => x.keepAlive(), Times.exactly(count));
+        });
     });
 
     describe('stopIfPlaying', () => {
@@ -3042,6 +3305,35 @@ describe('PlaybackService', () => {
             expect(service.volume).toEqual(0.5);
             audioPlayerMock.verify((x) => x.setVolume(0.5, It.isAny()), Times.once());
             expect(settingsStub.volume).toEqual(0.5);
+        });
+    });
+
+    describe('when the used audio output device is removed', () => {
+        it('should pause when playing, and not resume when already paused', async () => {
+            // Arrange
+            const service: PlaybackService = createService();
+            await service.playQueuedTrackAsync(trackModel1);
+
+            // Act
+            usedDeviceRemoved.next();
+            usedDeviceRemoved.next();
+
+            // Assert
+            audioPlayerMock.verify((x) => x.pause(), Times.once());
+            audioPlayerMock.verify((x) => x.resumeAsync(), Times.never());
+            expect(service.canPause).toBeFalsy();
+            expect(service.canResume).toBeTruthy();
+        });
+
+        it('should do nothing when nothing is playing', () => {
+            // Arrange
+            createService();
+
+            // Act
+            usedDeviceRemoved.next();
+
+            // Assert
+            audioPlayerMock.verify((x) => x.pause(), Times.never());
         });
     });
 });
